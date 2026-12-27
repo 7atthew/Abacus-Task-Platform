@@ -27,7 +27,7 @@ export interface TaskDraft {
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
-  assignee_id: string | null;
+  assignee_ids: string[];
   due_date: string | null; // YYYY-MM-DD
 }
 

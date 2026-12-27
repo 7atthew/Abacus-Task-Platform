@@ -18,8 +18,8 @@ interface PeopleProps {
 export default function People({ tasks, people, selected, onSelect, onAdded, onRemove }: PeopleProps) {
   const [confirming, setConfirming] = useState<string | null>(null);
   const rows = [
-    ...people.map((person) => ({ id: person.id, name: person.name, person, tasks: tasks.filter((t) => t.assignee_id === person.id) })),
-    { id: UNASSIGNED, name: "Unassigned", person: undefined, tasks: tasks.filter((t) => !t.assignee_id) },
+    ...people.map((person) => ({ id: person.id, name: person.name, person, tasks: tasks.filter((t) => t.assignee_ids.includes(person.id)) })),
+    { id: UNASSIGNED, name: "Unassigned", person: undefined, tasks: tasks.filter((t) => t.assignee_ids.length === 0) },
   ].filter((row) => row.person || row.tasks.length > 0);
 
   return (
@@ -59,7 +59,7 @@ export default function People({ tasks, people, selected, onSelect, onAdded, onR
                   onClick={() => (confirming === row.id ? onRemove(row.person) : setConfirming(row.id))}
                   className="button button-small button-danger mt-1"
                 >
-                  {confirming === row.id ? "Remove and unassign their tasks?" : "Remove name"}
+                  {confirming === row.id ? "Remove from all their tasks?" : "Remove name"}
                 </button>
               )}
             </li>

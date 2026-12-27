@@ -63,9 +63,11 @@ func (s *Server) handleCreatePerson(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeletePerson(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	// Bump the version of their tasks too, because the assignee is part of the task.
+	// Bump the version of their tasks too, because who has it is part of the task.
 	err := pgx.BeginFunc(r.Context(), s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), "UPDATE tasks SET assignee_id = NULL, version = version + 1, updated_at = NOW() WHERE assignee_id = $1", id); err != nil {
+		if _, err := tx.Exec(r.Context(), `
+			UPDATE tasks SET version = version + 1, updated_at = NOW()
+			WHERE id IN (SELECT task_id FROM task_assignees WHERE person_id = $1)`, id); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(r.Context(), "DELETE FROM people WHERE id = $1", id)

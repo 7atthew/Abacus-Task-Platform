@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,8 +128,8 @@ func TestTaskLifecycle(t *testing.T) {
 	due := "2027-02-14"
 
 	var task Task
-	a.want("create", a.call("POST", "/tasks", Task{Title: " Book venue ", AssigneeID: &id, DueDate: &due}, &task), http.StatusCreated)
-	if task.Title != "Book venue" || task.Status != "BACKLOG" || *task.AssigneeID != id || *task.DueDate != due {
+	a.want("create", a.call("POST", "/tasks", Task{Title: " Book venue ", AssigneeIDs: []string{id, id}, DueDate: &due}, &task), http.StatusCreated)
+	if task.Title != "Book venue" || task.Status != "BACKLOG" || !slices.Equal(task.AssigneeIDs, []string{id}) || *task.DueDate != due {
 		t.Errorf("unexpected task: %+v", task)
 	}
 
@@ -141,6 +142,14 @@ func TestTaskLifecycle(t *testing.T) {
 	a.want("stale update", a.call("PUT", "/tasks/"+task.ID, stale, &conflict), http.StatusConflict)
 	if conflict.Current.Version != 2 || conflict.Current.Title != "Book venue" {
 		t.Errorf("conflict should return the current task, got %+v", conflict.Current)
+	}
+
+	task.AssigneeIDs = nil
+	a.want("update without assignees field", a.call("PUT", "/tasks/"+task.ID, task, nil), http.StatusBadRequest)
+	task.AssigneeIDs = []string{}
+	a.want("unassign", a.call("PUT", "/tasks/"+task.ID, task, &task), http.StatusOK)
+	if task.AssigneeIDs == nil || len(task.AssigneeIDs) != 0 {
+		t.Errorf("want an empty list of assignees, got %#v", task.AssigneeIDs)
 	}
 
 	a.want("delete", a.call("DELETE", "/tasks/"+task.ID, nil, nil), http.StatusNoContent)
@@ -157,7 +166,7 @@ func TestInvalidTasksAreRejected(t *testing.T) {
 		"bad status":   {Title: "x", Status: "BANANA"},
 		"bad priority": {Title: "x", Priority: "BANANA"},
 		"bad date":     {Title: "x", DueDate: &badDate},
-		"bad assignee": {Title: "x", AssigneeID: &badUser},
+		"bad assignee": {Title: "x", AssigneeIDs: []string{badUser}},
 	} {
 		a.want(name, a.call("POST", "/tasks", task, nil), http.StatusBadRequest)
 	}
@@ -169,21 +178,22 @@ func TestPeople(t *testing.T) {
 	if tom.Name != "Tom Reed" {
 		t.Errorf("name should be tidied, got %q", tom.Name)
 	}
-	if other := a.person("Aisha"); other.Colour == tom.Colour {
+	aisha := a.person("Aisha")
+	if aisha.Colour == tom.Colour {
 		t.Error("new people should get an unused colour")
 	}
 	a.want("repeated name", a.call("POST", "/people", Person{Name: "tom reed"}, nil), http.StatusConflict)
 	a.want("blank name", a.call("POST", "/people", Person{Name: "  "}, nil), http.StatusBadRequest)
 	a.want("long name", a.call("POST", "/people", Person{Name: strings.Repeat("x", 51)}, nil), http.StatusBadRequest)
 
-	a.call("POST", "/tasks", Task{Title: "x", AssigneeID: &tom.ID}, nil)
+	a.call("POST", "/tasks", Task{Title: "x", AssigneeIDs: []string{tom.ID, aisha.ID}}, nil)
 	a.want("remove", a.call("DELETE", "/people/"+tom.ID, nil, nil), http.StatusNoContent)
 	a.want("remove again", a.call("DELETE", "/people/"+tom.ID, nil, nil), http.StatusNotFound)
 
 	var tasks []Task
 	a.call("GET", "/tasks", nil, &tasks)
-	if len(tasks) != 1 || tasks[0].AssigneeID != nil || tasks[0].Version != 2 {
-		t.Errorf("task should be kept without an assignee, got %+v", tasks)
+	if len(tasks) != 1 || !slices.Equal(tasks[0].AssigneeIDs, []string{aisha.ID}) || tasks[0].Version != 2 {
+		t.Errorf("task should keep its other assignee, got %+v", tasks)
 	}
 }
 
@@ -247,7 +257,7 @@ func TestMigrateBoardWithAccounts(t *testing.T) {
 	var tasks []Task
 	a.call("GET", "/people", nil, &people)
 	a.call("GET", "/tasks", nil, &tasks)
-	if len(people) != 2 || people[0].Colour == people[1].Colour || len(tasks) != 1 || tasks[0].AssigneeID == nil {
+	if len(people) != 2 || people[0].Colour == people[1].Colour || len(tasks) != 1 || len(tasks[0].AssigneeIDs) != 1 {
 		t.Errorf("got people %+v and tasks %+v", people, tasks)
 	}
 }

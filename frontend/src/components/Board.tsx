@@ -87,8 +87,8 @@ export default function Board() {
 
   const current = tasks.map((t) => (t.id in moving ? { ...t, status: moving[t.id] } : t)).sort(byDeadline);
   const selected = person === UNASSIGNED || people.some((p) => p.id === person) ? person : null;
-  const shown = selected ? current.filter((t) => (t.assignee_id ?? UNASSIGNED) === selected) : current;
-  const assigneeOf = (task: Task) => people.find((p) => p.id === task.assignee_id);
+  const shown = selected ? current.filter((t) => (selected === UNASSIGNED ? t.assignee_ids.length === 0 : t.assignee_ids.includes(selected))) : current;
+  const assigneesOf = (task: Task) => people.filter((p) => task.assignee_ids.includes(p.id));
   const lifted = current.find((t) => t.id === dragging);
 
   return (
@@ -141,13 +141,13 @@ export default function Board() {
                   {shown
                     .filter((t) => t.status === column.id)
                     .map((task) => (
-                      <TaskCard key={task.id} task={task} assignee={assigneeOf(task)} onOpen={() => setModal({ task })} />
+                      <TaskCard key={task.id} task={task} assignees={assigneesOf(task)} onOpen={() => setModal({ task })} />
                     ))}
                 </Column>
               ))}
             </div>
             <DragOverlay dropAnimation={{ duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }}>
-              {lifted && <LiftedCard task={lifted} assignee={assigneeOf(lifted)} />}
+              {lifted && <LiftedCard task={lifted} assignees={assigneesOf(lifted)} />}
             </DragOverlay>
           </DndContext>
         </div>

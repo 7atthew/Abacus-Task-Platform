@@ -21,7 +21,7 @@ const EMPTY: TaskDraft = {
   description: "",
   status: "BACKLOG",
   priority: "MEDIUM",
-  assignee_id: null,
+  assignee_ids: [],
   due_date: null,
 };
 
@@ -36,15 +36,23 @@ export default function TaskModal({ task, people, onPersonAdded, onSaved, onDele
 
   const set = (changes: Partial<TaskDraft>) => setDraft((prev) => ({ ...prev, ...changes }));
 
+  const toggleAssignee = (id: string) =>
+    setDraft((prev) => ({
+      ...prev,
+      assignee_ids: prev.assignee_ids.includes(id) ? prev.assignee_ids.filter((a) => a !== id) : [...prev.assignee_ids, id],
+    }));
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError("");
+    // Leave out anyone who was removed while the form was open.
+    const body = { ...draft, assignee_ids: draft.assignee_ids.filter((id) => people.some((p) => p.id === id)) };
     try {
       onSaved(
         task
-          ? await api<Task>("PUT", `/tasks/${task.id}`, { ...draft, version })
-          : await api<Task>("POST", "/tasks", draft),
+          ? await api<Task>("PUT", `/tasks/${task.id}`, { ...body, version })
+          : await api<Task>("POST", "/tasks", body),
       );
       onClose();
     } catch (err) {
@@ -100,7 +108,7 @@ export default function TaskModal({ task, people, onPersonAdded, onSaved, onDele
             className="field resize-y"
           />
         </Field>
-        <PersonPicker people={people} value={draft.assignee_id} onChange={(id) => set({ assignee_id: id })} onAdded={onPersonAdded} />
+        <PersonPicker people={people} value={draft.assignee_ids} onToggle={toggleAssignee} onAdded={onPersonAdded} />
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
           <Field label="Due date" className="col-span-2 sm:col-span-1">
             <input type="date" value={draft.due_date ?? ""} onChange={(e) => set({ due_date: e.target.value || null })} className="field" />

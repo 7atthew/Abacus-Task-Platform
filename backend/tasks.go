@@ -18,13 +18,20 @@ type Task struct {
 	Description string    `json:"description"`
 	Status      string    `json:"status"`
 	Priority    string    `json:"priority"`
-	AssigneeID  *string   `json:"assignee_id"`
+	AssigneeIDs []string  `json:"assignee_ids"`
 	DueDate     *string   `json:"due_date"` // YYYY-MM-DD
 	Version     int       `json:"version"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-const taskColumns = "id, title, description, status, priority, assignee_id, to_char(due_date, 'YYYY-MM-DD'), version, updated_at"
+const selectTasks = `
+	SELECT id, title, description, status, priority,
+	       ARRAY(
+	           SELECT p.id::text FROM task_assignees a JOIN people p ON p.id = a.person_id
+	           WHERE a.task_id = tasks.id ORDER BY lower(p.name)
+	       ),
+	       to_char(due_date, 'YYYY-MM-DD'), version, updated_at
+	FROM tasks`
 
 var (
 	statuses   = []string{"BACKLOG", "TODO", "IN_PROGRESS", "REVIEW", "DONE"}
@@ -63,16 +70,45 @@ func (t *Task) validate() string {
 	return ""
 }
 
-func (s *Server) queryTask(ctx context.Context, sql string, args ...any) (Task, error) {
-	rows, err := s.db.Query(ctx, sql, args...)
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func findTask(ctx context.Context, db querier, id string) (Task, error) {
+	rows, err := db.Query(ctx, selectTasks+" WHERE id::text = $1", id)
 	if err != nil {
 		return Task{}, err
 	}
 	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Task])
 }
 
+// saveTask runs a statement that writes a task and returns its id, then sets
+// who it is assigned to. Both happen together or not at all.
+func (s *Server) saveTask(ctx context.Context, assignees []string, sql string, args ...any) (Task, error) {
+	var t Task
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var id string
+		if err := tx.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM task_assignees WHERE task_id = $1", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO task_assignees (task_id, person_id)
+			SELECT $1, unnest($2::text[])::uuid
+			ON CONFLICT DO NOTHING`, id, assignees); err != nil {
+			return err
+		}
+		var err error
+		t, err = findTask(ctx, tx, id)
+		return err
+	})
+	return t, err
+}
+
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(r.Context(), "SELECT "+taskColumns+" FROM tasks")
+	rows, err := s.db.Query(r.Context(), selectTasks)
 	if err != nil {
 		serverError(w, err)
 		return
@@ -94,13 +130,13 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	t, err := s.queryTask(r.Context(), `
-		INSERT INTO tasks (title, description, status, priority, assignee_id, due_date)
-		VALUES ($1, $2, $3, $4, $5, $6::text::date)
-		RETURNING `+taskColumns,
-		t.Title, t.Description, t.Status, t.Priority, t.AssigneeID, t.DueDate)
+	t, err := s.saveTask(r.Context(), t.AssigneeIDs, `
+		INSERT INTO tasks (title, description, status, priority, due_date)
+		VALUES ($1, $2, $3, $4, $5::text::date)
+		RETURNING id`,
+		t.Title, t.Description, t.Status, t.Priority, t.DueDate)
 	if badAssignee(err) {
-		writeError(w, http.StatusBadRequest, "That person is no longer on the list.")
+		writeError(w, http.StatusBadRequest, "Someone you chose is no longer on the list.")
 		return
 	}
 	if err != nil {
@@ -119,23 +155,29 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &t) {
 		return
 	}
+	// A page left open from before an update may not send this. Saving would
+	// take everyone off the task.
+	if t.AssigneeIDs == nil {
+		writeError(w, http.StatusBadRequest, "This page is out of date. Refresh it and try again.")
+		return
+	}
 	if msg := t.validate(); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	t, err := s.queryTask(r.Context(), `
+	t, err := s.saveTask(r.Context(), t.AssigneeIDs, `
 		UPDATE tasks
-		SET title = $1, description = $2, status = $3, priority = $4, assignee_id = $5,
-		    due_date = $6::text::date, version = version + 1, updated_at = NOW()
-		WHERE id::text = $7 AND version = $8
-		RETURNING `+taskColumns,
-		t.Title, t.Description, t.Status, t.Priority, t.AssigneeID, t.DueDate, id, t.Version)
+		SET title = $1, description = $2, status = $3, priority = $4,
+		    due_date = $5::text::date, version = version + 1, updated_at = NOW()
+		WHERE id::text = $6 AND version = $7
+		RETURNING id`,
+		t.Title, t.Description, t.Status, t.Priority, t.DueDate, id, t.Version)
 	if badAssignee(err) {
-		writeError(w, http.StatusBadRequest, "That person is no longer on the list.")
+		writeError(w, http.StatusBadRequest, "Someone you chose is no longer on the list.")
 		return
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		current, err := s.queryTask(r.Context(), "SELECT "+taskColumns+" FROM tasks WHERE id::text = $1", id)
+		current, err := findTask(r.Context(), s.db, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "That task has been deleted.")
 			return
