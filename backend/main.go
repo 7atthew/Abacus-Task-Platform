@@ -22,18 +22,12 @@ import (
 type Server struct {
 	db          *pgxpool.Pool
 	hub         *Hub
-	logins      *loginLimiter
 	origins     []string // other sites allowed to call the API
 	originHosts []string
-	dummyHash   string
 }
 
 func NewServer(db *pgxpool.Pool, origins []string) (*Server, error) {
-	hash, err := hashPassword("not a real password")
-	if err != nil {
-		return nil, err
-	}
-	s := &Server{db: db, hub: NewHub(), logins: newLoginLimiter(), origins: origins, dummyHash: hash}
+	s := &Server{db: db, hub: NewHub(), origins: origins}
 	for _, origin := range origins {
 		u, err := url.Parse(origin)
 		if err != nil {
@@ -45,7 +39,7 @@ func NewServer(db *pgxpool.Pool, origins []string) (*Server, error) {
 }
 
 func (s *Server) routes(staticDir string) (http.Handler, error) {
-	// Rejects changes sent from other websites using a member's cookie.
+	// Stops other websites from changing the board through a visitor's browser.
 	csrf := http.NewCrossOriginProtection()
 	for _, origin := range s.origins {
 		if err := csrf.AddTrustedOrigin(origin); err != nil {
@@ -57,10 +51,9 @@ func (s *Server) routes(staticDir string) (http.Handler, error) {
 	r.Use(middleware.Logger, middleware.Recoverer)
 	if len(s.origins) > 0 {
 		r.Use(cors.Handler(cors.Options{
-			AllowedOrigins:   s.origins,
-			AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE"},
-			AllowedHeaders:   []string{"Content-Type"},
-			AllowCredentials: true,
+			AllowedOrigins: s.origins,
+			AllowedMethods: []string{"GET", "POST", "PUT", "DELETE"},
+			AllowedHeaders: []string{"Content-Type"},
 		}))
 	}
 	r.Use(csrf.Handler)
@@ -74,27 +67,14 @@ func (s *Server) routes(staticDir string) (http.Handler, error) {
 	})
 
 	r.Route("/api", func(r chi.Router) {
-		r.Post("/login", s.handleLogin)
-
-		r.Group(func(r chi.Router) {
-			r.Use(s.requireLogin)
-			r.Get("/me", s.handleMe)
-			r.Post("/me/password", s.handleChangePassword)
-			r.Post("/logout", s.handleLogout)
-			r.Get("/ws", s.handleWebSocket)
-			r.Get("/users", s.handleListUsers)
-			r.Get("/tasks", s.handleListTasks)
-			r.Post("/tasks", s.handleCreateTask)
-			r.Put("/tasks/{id}", s.handleUpdateTask)
-			r.With(requireRole("EXEC", "LEAD")).Delete("/tasks/{id}", s.handleDeleteTask)
-
-			r.Group(func(r chi.Router) {
-				r.Use(requireRole("EXEC"))
-				r.Post("/users", s.handleCreateUser)
-				r.Delete("/users/{id}", s.handleDeleteUser)
-				r.Post("/users/{id}/password", s.handleResetPassword)
-			})
-		})
+		r.Get("/ws", s.handleWebSocket)
+		r.Get("/tasks", s.handleListTasks)
+		r.Post("/tasks", s.handleCreateTask)
+		r.Put("/tasks/{id}", s.handleUpdateTask)
+		r.Delete("/tasks/{id}", s.handleDeleteTask)
+		r.Get("/people", s.handleListPeople)
+		r.Post("/people", s.handleCreatePerson)
+		r.Delete("/people/{id}", s.handleDeletePerson)
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "Not found.")
 		})
@@ -140,9 +120,6 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := s.createFirstUser(ctx); err != nil {
-		return err
-	}
 	handler, err := s.routes(staticDir)
 	if err != nil {
 		return err
@@ -164,7 +141,7 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
-	s.hub.Disconnect(func(*client) bool { return true })
+	s.hub.Close()
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdown)

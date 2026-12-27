@@ -1,6 +1,6 @@
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
   return (
-    <label className="block">
+    <label className={`block ${className}`}>
       <span className="mb-1.5 block text-sm font-medium text-soft">{label}</span>
       {children}
     </label>

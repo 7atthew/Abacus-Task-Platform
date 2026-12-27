@@ -18,10 +18,8 @@ const (
 )
 
 type client struct {
-	userID  string
-	session string
-	send    chan []byte
-	cancel  context.CancelFunc
+	send   chan []byte
+	cancel context.CancelFunc
 }
 
 // Hub passes task changes to every open board. Each client has its own queue,
@@ -67,15 +65,13 @@ func (h *Hub) Broadcast(event string, payload any) {
 	}
 }
 
-// Disconnect closes every connection that matches.
-func (h *Hub) Disconnect(match func(*client) bool) {
+// Close ends every connection, so the server can shut down cleanly.
+func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
-		if match(c) {
-			c.cancel()
-			delete(h.clients, c)
-		}
+		c.cancel()
+		delete(h.clients, c)
 	}
 }
 
@@ -91,20 +87,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(conn.CloseRead(context.Background()))
 	defer cancel()
 
-	session := currentSession(r)
-	c := &client{
-		userID:  session.User.ID,
-		session: session.token,
-		send:    make(chan []byte, clientBuffer),
-		cancel:  cancel,
-	}
+	c := &client{send: make(chan []byte, clientBuffer), cancel: cancel}
 	s.hub.register(c)
 	defer s.hub.unregister(c)
-
-	// The session may have ended between the login check and registering.
-	if _, err := s.findSession(ctx, session.token); err != nil {
-		return
-	}
 
 	ping := time.NewTicker(pingInterval)
 	defer ping.Stop()

@@ -5,6 +5,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "ABACUS Committee Tasks",
   description: "Shared task board for the ABACUS committee",
+  // Anyone with the link can open the board, but it should not show up in searches.
+  robots: { index: false, follow: false },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

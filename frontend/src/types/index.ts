@@ -13,21 +13,13 @@ export const PRIORITIES = [
   { id: "URGENT", label: "Urgent" },
 ] as const;
 
-export const ROLES = [
-  { id: "OFFICER", label: "Officer" },
-  { id: "LEAD", label: "Lead" },
-  { id: "EXEC", label: "Exec" },
-] as const;
-
 export type TaskStatus = (typeof STATUSES)[number]["id"];
 export type TaskPriority = (typeof PRIORITIES)[number]["id"];
-export type Role = (typeof ROLES)[number]["id"];
 
-export interface User {
+export interface Person {
   id: string;
-  email: string;
-  full_name: string;
-  role: Role;
+  name: string;
+  colour: number;
 }
 
 export interface TaskDraft {

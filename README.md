@@ -11,13 +11,7 @@ A live task board for the committee of ABACUS, a student society at the Universi
 - **Workload at a glance:** each person has an abacus rod with a bead for every task. Beads slide across when tasks are done, and choosing someone shows only their tasks.
 - **Safe shared editing:** if two people edit the same task, the second is shown the latest version instead of overwriting it.
 - **Reconnection:** the board says when it has lost its connection, then reconnects and catches up.
-- **Committee accounts:** three roles control who can do what.
-
-| | Officer | Lead | Exec |
-|---|:-:|:-:|:-:|
-| Create, edit and move tasks | ✓ | ✓ | ✓ |
-| Delete tasks | | ✓ | ✓ |
-| Add and remove members, reset passwords | | | ✓ |
+- **No accounts:** open the link and start. People are name labels that anyone can add and put on a task.
 
 ## How it works
 
@@ -33,13 +27,13 @@ Some design choices:
 
 - **Version numbers on tasks.** An update only succeeds if it was based on the latest version. Otherwise the API returns `409 Conflict` with the current task.
 - **A queue for each connection.** A slow or stalled browser is disconnected instead of delaying everyone else.
-- **Server-side sessions.** Removing a member or resetting their password signs them out immediately. Passwords are hashed with PBKDF2, and only hashes of session tokens are stored.
+- **An open board.** There is no login, which keeps it quick to use, but anyone with the link can view, change and delete everything. Search engines are asked not to list it. Don't put private information on it.
 
 ## Run it with Docker
 
-1. Copy `.env.example` to `.env` and fill it in. The admin password needs at least 10 characters.
+1. Copy `.env.example` to `.env` and set a database password.
 2. Run `docker compose up --build`.
-3. Open <http://localhost:8080> and log in with the admin account.
+3. Open <http://localhost:8080>.
 
 ## Develop locally
 
@@ -51,13 +45,10 @@ Start the database:
 docker compose up -d db
 ```
 
-Start the backend. The `ADMIN_` variables are only needed the first time, to create your account:
+Start the backend:
 
 ```powershell
 cd backend
-$env:ADMIN_NAME = "Your Name"
-$env:ADMIN_EMAIL = "you@example.com"
-$env:ADMIN_PASSWORD = "at least 10 characters"
 go run .
 ```
 
@@ -91,25 +82,18 @@ Any host that can run a Docker container, supports WebSockets and offers Postgre
 | Variable | Purpose | Default |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL connection string | Local database |
-| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Create the first account | None |
 | `PORT` | Port to listen on | `8080` |
 | `STATIC_DIR` | Folder with the built frontend. Set in the Docker image | None |
 | `ALLOWED_ORIGINS` | Other sites allowed to call the API, separated by commas | `http://localhost:3000` in development |
 
-Remove `ADMIN_PASSWORD` from the host's settings once you have logged in. `GET /healthz` returns `204` when the app and database are up.
+`GET /healthz` returns `204` when the app and database are up.
 
 ## API
 
-Everything except login needs a session cookie.
-
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/login`, `/api/logout` | Start or end a session |
-| `GET` | `/api/me` | The current user |
-| `POST` | `/api/me/password` | Change your own password |
 | `GET`, `POST` | `/api/tasks` | List or create tasks |
 | `PUT`, `DELETE` | `/api/tasks/{id}` | Update or delete a task |
-| `GET`, `POST` | `/api/users` | List or add members |
-| `DELETE` | `/api/users/{id}` | Remove a member |
-| `POST` | `/api/users/{id}/password` | Reset a member's password |
+| `GET`, `POST` | `/api/people` | List or add names |
+| `DELETE` | `/api/people/{id}` | Remove a name and unassign their tasks |
 | `GET` | `/api/ws` | Live updates over WebSocket |

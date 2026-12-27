@@ -8,7 +8,7 @@ export default function ComingUp({ tasks, onOpen }: { tasks: Task[]; onOpen: (ta
 
   return (
     <section aria-labelledby="coming-up" className="hidden xl:block">
-      <h2 id="coming-up" className="mb-2 px-3 font-semibold">
+      <h2 id="coming-up" className="mb-2 flex h-8 items-center px-3 font-semibold">
         Coming up
       </h2>
       <ul>

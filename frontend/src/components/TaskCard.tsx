@@ -1,11 +1,11 @@
 import { useDraggable } from "@dnd-kit/core";
-import { Task, User } from "@/types";
+import { Person, Task } from "@/types";
 import { daysUntil, dueLabel } from "@/lib/dates";
 import Avatar from "./Avatar";
 
 interface TaskCardProps {
   task: Task;
-  assignee?: User;
+  assignee?: Person;
 }
 
 const CARD = "rounded-2xl bg-white p-4 shadow-card select-none";
@@ -48,8 +48,8 @@ function CardContent({ task, assignee }: TaskCardProps) {
       {task.description && !done && <p className="mt-1 line-clamp-2 text-sm leading-snug break-words text-soft">{task.description}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-soft">
         <span className="flex min-w-0 items-center gap-1.5">
-          <Avatar user={assignee} size={22} />
-          <span className="truncate">{assignee?.full_name.split(" ")[0] ?? "Unassigned"}</span>
+          <Avatar person={assignee} size={22} />
+          <span className="truncate">{assignee?.name ?? "Unassigned"}</span>
         </span>
         {!done && task.due_date && <span className={`ml-auto ${late ? "font-semibold text-coral" : ""}`}>{dueLabel(task.due_date)}</span>}
       </div>

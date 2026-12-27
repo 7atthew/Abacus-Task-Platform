@@ -21,7 +21,6 @@ export async function api<T = void>(method: string, path: string, body?: unknown
   try {
     res = await fetch(`${API_URL}/api${path}`, {
       method,
-      credentials: "include",
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

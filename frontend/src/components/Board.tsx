@@ -14,24 +14,14 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { Plus } from "lucide-react";
-import { STATUSES, Task, TaskStatus, User } from "@/types";
+import { Person, STATUSES, Task, TaskStatus } from "@/types";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { useBoard } from "@/lib/useBoard";
 import { useFlip } from "@/lib/useFlip";
-import AccountMenu from "./AccountMenu";
 import ComingUp from "./ComingUp";
-import MembersModal from "./MembersModal";
-import PasswordModal from "./PasswordModal";
 import People, { UNASSIGNED } from "./People";
 import TaskCard, { LiftedCard } from "./TaskCard";
 import TaskModal from "./TaskModal";
-
-interface BoardProps {
-  user: User;
-  onSignedOut: () => void;
-}
-
-type OpenModal = { type: "task"; task: Task | null } | { type: "members" } | { type: "password" } | null;
 
 /** Soonest deadline first, then tasks without one, most recent first. */
 function byDeadline(a: Task, b: Task) {
@@ -43,10 +33,10 @@ function byDeadline(a: Task, b: Task) {
   return b.updated_at.localeCompare(a.updated_at);
 }
 
-export default function Board({ user, onSignedOut }: BoardProps) {
-  const { tasks, users, loaded, connected, saveTask, removeTask } = useBoard(onSignedOut);
+export default function Board() {
+  const { tasks, people, loaded, connected, saveTask, removeTask, addPerson } = useBoard();
   const [moving, setMoving] = useState<Record<string, TaskStatus>>({});
-  const [modal, setModal] = useState<OpenModal>(null);
+  const [modal, setModal] = useState<{ task: Task | null } | null>(null);
   const [error, setError] = useState("");
   const [person, setPerson] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -86,37 +76,30 @@ export default function Board({ user, onSignedOut }: BoardProps) {
     }
   };
 
-  const logOut = async () => {
+  const removePerson = async (person: Person) => {
+    setError("");
     try {
-      await api("POST", "/logout");
-      onSignedOut();
+      await api("DELETE", `/people/${person.id}`);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onSignedOut();
-      else setError(errorMessage(err));
+      if (!(err instanceof ApiError && err.status === 404)) setError(`${person.name} wasn't removed. ${errorMessage(err)}`);
     }
   };
 
   const current = tasks.map((t) => (t.id in moving ? { ...t, status: moving[t.id] } : t)).sort(byDeadline);
-  const selected = person === UNASSIGNED || users.some((u) => u.id === person) ? person : null;
+  const selected = person === UNASSIGNED || people.some((p) => p.id === person) ? person : null;
   const shown = selected ? current.filter((t) => (t.assignee_id ?? UNASSIGNED) === selected) : current;
-  const assigneeOf = (task: Task) => users.find((u) => u.id === task.assignee_id);
+  const assigneeOf = (task: Task) => people.find((p) => p.id === task.assignee_id);
   const lifted = current.find((t) => t.id === dragging);
 
   return (
-    <main className="mx-auto min-h-screen max-w-[110rem] p-4 md:px-8 md:py-6">
+    <main className="relative mx-auto min-h-screen max-w-[110rem] p-4 md:px-8 md:py-6">
       <header className="mb-6 flex items-center gap-3 md:gap-5">
         <Image src="/logo.svg" alt="ABACUS" width={85} height={70} unoptimized priority className="h-14 w-auto md:h-[4.375rem]" />
         <h1 className="mr-auto text-xl font-semibold tracking-tight max-sm:sr-only md:text-2xl">Committee tasks</h1>
-        <button onClick={() => setModal({ type: "task", task: null })} className="button button-primary flex items-center gap-1.5 max-sm:ml-auto">
+        <button onClick={() => setModal({ task: null })} className="button button-primary flex items-center gap-1.5 max-sm:ml-auto">
           <Plus size={16} aria-hidden />
           New task
         </button>
-        <AccountMenu
-          user={user}
-          onMembers={() => setModal({ type: "members" })}
-          onPassword={() => setModal({ type: "password" })}
-          onLogOut={logOut}
-        />
       </header>
 
       {loaded && !connected && (
@@ -136,8 +119,8 @@ export default function Board({ user, onSignedOut }: BoardProps) {
       {loaded ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_16rem]">
           <aside className="flex min-w-0 flex-col gap-8 xl:order-last xl:pt-3">
-            <People tasks={current} users={users} selected={selected} onSelect={setPerson} />
-            <ComingUp tasks={shown} onOpen={(task) => setModal({ type: "task", task })} />
+            <ComingUp tasks={shown} onOpen={(task) => setModal({ task })} />
+            <People tasks={current} people={people} selected={selected} onSelect={setPerson} onAdded={addPerson} onRemove={removePerson} />
           </aside>
           <DndContext
             id="board"
@@ -146,13 +129,19 @@ export default function Board({ user, onSignedOut }: BoardProps) {
             onDragCancel={() => setDragging(null)}
             onDragEnd={handleDragEnd}
           >
+            {tasks.length === 0 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-[12vh] flex flex-col items-center gap-5 text-center text-soft max-md:hidden">
+                <Image src="/cloud.svg" alt="" width={260} height={161} unoptimized className="opacity-10" />
+                <p>Nothing to do yet. Add the first task to get started.</p>
+              </div>
+            )}
             <div ref={columns} className="relative grid grid-cols-1 gap-2 max-md:-mx-2 md:-mx-3 md:grid-cols-5 md:gap-0">
               {STATUSES.map((column) => (
                 <Column key={column.id} id={column.id} label={column.label}>
                   {shown
                     .filter((t) => t.status === column.id)
                     .map((task) => (
-                      <TaskCard key={task.id} task={task} assignee={assigneeOf(task)} onOpen={() => setModal({ type: "task", task })} />
+                      <TaskCard key={task.id} task={task} assignee={assigneeOf(task)} onOpen={() => setModal({ task })} />
                     ))}
                 </Column>
               ))}
@@ -166,18 +155,16 @@ export default function Board({ user, onSignedOut }: BoardProps) {
         <p className="text-sm text-soft">Loading tasks...</p>
       )}
 
-      {modal?.type === "task" && (
+      {modal && (
         <TaskModal
           task={modal.task}
-          users={users}
-          canDelete={user.role !== "OFFICER"}
+          people={people}
+          onPersonAdded={addPerson}
           onSaved={saveTask}
           onDeleted={removeTask}
           onClose={() => setModal(null)}
         />
       )}
-      {modal?.type === "members" && <MembersModal users={users} currentUser={user} onClose={() => setModal(null)} />}
-      {modal?.type === "password" && <PasswordModal onClose={() => setModal(null)} />}
     </main>
   );
 }

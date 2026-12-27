@@ -100,7 +100,7 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		RETURNING `+taskColumns,
 		t.Title, t.Description, t.Status, t.Priority, t.AssigneeID, t.DueDate)
 	if badAssignee(err) {
-		writeError(w, http.StatusBadRequest, "That assignee is no longer a member.")
+		writeError(w, http.StatusBadRequest, "That person is no longer on the list.")
 		return
 	}
 	if err != nil {
@@ -131,7 +131,7 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		RETURNING `+taskColumns,
 		t.Title, t.Description, t.Status, t.Priority, t.AssigneeID, t.DueDate, id, t.Version)
 	if badAssignee(err) {
-		writeError(w, http.StatusBadRequest, "That assignee is no longer a member.")
+		writeError(w, http.StatusBadRequest, "That person is no longer on the list.")
 		return
 	}
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -1,15 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { PRIORITIES, STATUSES, Task, TaskDraft, TaskPriority, TaskStatus, User } from "@/types";
+import { Person, PRIORITIES, STATUSES, Task, TaskDraft, TaskPriority, TaskStatus } from "@/types";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { Field, FormError } from "./Field";
 import Modal from "./Modal";
+import PersonPicker from "./PersonPicker";
 
 interface TaskModalProps {
   task: Task | null; // null when creating
-  users: User[];
-  canDelete: boolean;
+  people: Person[];
+  onPersonAdded: (person: Person) => void;
   onSaved: (task: Task) => void;
   onDeleted: (id: string) => void;
   onClose: () => void;
@@ -24,7 +25,7 @@ const EMPTY: TaskDraft = {
   due_date: null,
 };
 
-export default function TaskModal({ task, users, canDelete, onSaved, onDeleted, onClose }: TaskModalProps) {
+export default function TaskModal({ task, people, onPersonAdded, onSaved, onDeleted, onClose }: TaskModalProps) {
   const [draft, setDraft] = useState<TaskDraft>(task ?? EMPTY);
   // Kept from when the form opened, so the server can spot a clash with
   // someone else's edit.
@@ -99,18 +100,9 @@ export default function TaskModal({ task, users, canDelete, onSaved, onDeleted, 
             className="field resize-y"
           />
         </Field>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Assigned to">
-            <select value={draft.assignee_id ?? ""} onChange={(e) => set({ assignee_id: e.target.value || null })} className="field">
-              <option value="">Nobody yet</option>
-              {users.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.full_name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Due date">
+        <PersonPicker people={people} value={draft.assignee_id} onChange={(id) => set({ assignee_id: id })} onAdded={onPersonAdded} />
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <Field label="Due date" className="col-span-2 sm:col-span-1">
             <input type="date" value={draft.due_date ?? ""} onChange={(e) => set({ due_date: e.target.value || null })} className="field" />
           </Field>
           <Field label="Status">
@@ -134,7 +126,7 @@ export default function TaskModal({ task, users, canDelete, onSaved, onDeleted, 
         </div>
         <FormError message={error} />
         <div className="flex items-center gap-2">
-          {task && canDelete && (
+          {task && (
             <button type="button" disabled={busy} onClick={() => (confirming ? remove() : setConfirming(true))} className="button button-danger">
               {confirming ? "Delete for good?" : "Delete"}
             </button>

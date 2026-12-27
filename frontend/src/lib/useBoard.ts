@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Task, User } from "@/types";
-import { api, ApiError, openSocket } from "./api";
+import { Person, Task } from "@/types";
+import { api, openSocket } from "./api";
 
 type BoardEvent =
   | { event: "TASK_CREATED" | "TASK_UPDATED"; data: Task }
   | { event: "TASK_DELETED"; data: { id: string } }
-  | { event: "USERS_CHANGED"; data: null };
+  | { event: "PEOPLE_CHANGED"; data: null };
 
 const MAX_RETRY_DELAY = 15_000;
 
@@ -18,12 +18,12 @@ function withTask(tasks: Task[], task: Task) {
 }
 
 /**
- * Keeps tasks and members in step with the server. After a dropped connection
+ * Keeps tasks and people in step with the server. After a dropped connection
  * it reconnects and reloads everything, so missed changes are picked up.
  */
-export function useBoard(onSignedOut: () => void) {
+export function useBoard() {
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
   const deleted = useRef(new Set<string>());
@@ -35,6 +35,12 @@ export function useBoard(onSignedOut: () => void) {
   const removeTask = useCallback((id: string) => {
     deleted.current.add(id);
     setTasks((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const addPerson = useCallback((person: Person) => {
+    setPeople((prev) =>
+      prev.some((p) => p.id === person.id) ? prev : [...prev, person].sort((a, b) => a.name.localeCompare(b.name)),
+    );
   }, []);
 
   useEffect(() => {
@@ -51,13 +57,13 @@ export function useBoard(onSignedOut: () => void) {
 
       const load = async () => {
         waiting ??= [];
-        const [newTasks, newUsers] = await Promise.all([
+        const [newTasks, newPeople] = await Promise.all([
           api<Task[]>("GET", "/tasks"),
-          api<User[]>("GET", "/users"),
+          api<Person[]>("GET", "/people"),
         ]);
         if (stopped || socket !== ws) return;
         setTasks(newTasks.filter((t) => !deleted.current.has(t.id)));
-        setUsers(newUsers);
+        setPeople(newPeople);
         setLoaded(true);
         setConnected(true);
         delay = 1000;
@@ -68,7 +74,7 @@ export function useBoard(onSignedOut: () => void) {
 
       const apply = (e: BoardEvent) => {
         if (e.event === "TASK_DELETED") removeTask(e.data.id);
-        else if (e.event === "USERS_CHANGED") load().catch(() => ws.close());
+        else if (e.event === "PEOPLE_CHANGED") load().catch(() => ws.close());
         else saveTask(e.data);
       };
 
@@ -78,18 +84,9 @@ export function useBoard(onSignedOut: () => void) {
         if (waiting) waiting.push(e);
         else apply(e);
       };
-      ws.onclose = async () => {
+      ws.onclose = () => {
         if (stopped) return;
         setConnected(false);
-        try {
-          await api("GET", "/me");
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 401) {
-            if (!stopped) onSignedOut();
-            return;
-          }
-        }
-        if (stopped) return;
         retry = setTimeout(connect, delay);
         delay = Math.min(delay * 2, MAX_RETRY_DELAY);
       };
@@ -101,7 +98,7 @@ export function useBoard(onSignedOut: () => void) {
       clearTimeout(retry);
       socket?.close();
     };
-  }, [onSignedOut, removeTask, saveTask]);
+  }, [removeTask, saveTask]);
 
-  return { tasks, users, loaded, connected, saveTask, removeTask };
+  return { tasks, people, loaded, connected, saveTask, removeTask, addPerson };
 }

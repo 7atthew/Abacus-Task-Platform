@@ -1,21 +1,26 @@
-import { Task, User } from "@/types";
+import { useState } from "react";
+import { Person, Task } from "@/types";
+import AddPerson from "./AddPerson";
 import Avatar, { personColour } from "./Avatar";
 
 export const UNASSIGNED = "unassigned";
 
 interface PeopleProps {
   tasks: Task[];
-  users: User[];
+  people: Person[];
   selected: string | null;
   onSelect: (id: string | null) => void;
+  onAdded: (person: Person) => void;
+  onRemove: (person: Person) => void;
 }
 
 /** Who has what. Choosing someone shows only their tasks. */
-export default function People({ tasks, users, selected, onSelect }: PeopleProps) {
+export default function People({ tasks, people, selected, onSelect, onAdded, onRemove }: PeopleProps) {
+  const [confirming, setConfirming] = useState<string | null>(null);
   const rows = [
-    ...users.map((user) => ({ id: user.id, name: user.full_name, user, tasks: tasks.filter((t) => t.assignee_id === user.id) })),
-    { id: UNASSIGNED, name: "Unassigned", user: undefined, tasks: tasks.filter((t) => !t.assignee_id) },
-  ].filter((row) => row.user || row.tasks.length > 0);
+    ...people.map((person) => ({ id: person.id, name: person.name, person, tasks: tasks.filter((t) => t.assignee_id === person.id) })),
+    { id: UNASSIGNED, name: "Unassigned", person: undefined, tasks: tasks.filter((t) => !t.assignee_id) },
+  ].filter((row) => row.person || row.tasks.length > 0);
 
   return (
     <section aria-labelledby="people">
@@ -36,19 +41,33 @@ export default function People({ tasks, users, selected, onSelect }: PeopleProps
             <li key={row.id} className="w-52 shrink-0 xl:w-auto">
               <button
                 aria-pressed={selected === row.id}
-                onClick={() => onSelect(selected === row.id ? null : row.id)}
+                onClick={() => {
+                  setConfirming(null);
+                  onSelect(selected === row.id ? null : row.id);
+                }}
                 className={`w-full rounded-2xl p-3 text-left transition-colors duration-200 ${selected === row.id ? "bg-white shadow-card" : "hover:bg-white/60"}`}
               >
                 <span className="flex items-center gap-2.5">
-                  <Avatar user={row.user} size={28} />
+                  <Avatar person={row.person} size={28} />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.name}</span>
                   <span className="text-xs text-soft">{open} open</span>
                 </span>
-                <Rod tasks={row.tasks} colour={row.user ? personColour(row.user.id) : "#566079"} />
+                <Rod tasks={row.tasks} colour={row.person ? personColour(row.person) : "#566079"} />
               </button>
+              {selected === row.id && row.person && (
+                <button
+                  onClick={() => (confirming === row.id ? onRemove(row.person) : setConfirming(row.id))}
+                  className="button button-small button-danger mt-1"
+                >
+                  {confirming === row.id ? "Remove and unassign their tasks?" : "Remove name"}
+                </button>
+              )}
             </li>
           );
         })}
+        <li className="shrink-0 pt-2 xl:pt-0">
+          <AddPerson onAdded={onAdded} />
+        </li>
       </ul>
     </section>
   );
