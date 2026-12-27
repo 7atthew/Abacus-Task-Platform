@@ -3,181 +3,205 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Task struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Status      string    `json:"status"`
-	Priority    string    `json:"priority"`
-	AssigneeID  *string   `json:"assignee_id"`
-	Version     int       `json:"version"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
 type Server struct {
-	db  *pgxpool.Pool
-	hub *Hub
+	db          *pgxpool.Pool
+	hub         *Hub
+	logins      *loginLimiter
+	origins     []string // other sites allowed to call the API
+	originHosts []string
+	dummyHash   string
 }
 
-func main() {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://postgres:postgres@localhost:5432/abacus?sslmode=disable"
-	}
-
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dbURL)
+func NewServer(db *pgxpool.Pool, origins []string) (*Server, error) {
+	hash, err := hashPassword("not a real password")
 	if err != nil {
-		log.Fatalf("Unable to connect to database: %v", err)
+		return nil, err
 	}
-	defer pool.Close()
+	s := &Server{db: db, hub: NewHub(), logins: newLoginLimiter(), origins: origins, dummyHash: hash}
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil {
+			return nil, err
+		}
+		s.originHosts = append(s.originHosts, u.Host)
+	}
+	return s, nil
+}
 
-	s := &Server{
-		db:  pool,
-		hub: NewHub(),
+func (s *Server) routes(staticDir string) (http.Handler, error) {
+	// Rejects changes sent from other websites using a member's cookie.
+	csrf := http.NewCrossOriginProtection()
+	for _, origin := range s.origins {
+		if err := csrf.AddTrustedOrigin(origin); err != nil {
+			return nil, err
+		}
 	}
 
 	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
-	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins: []string{"http://localhost:3000"},
-		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders: []string{"Accept", "Authorization", "Content-Type"},
-	}))
-
-	r.Get("/tasks", s.handleGetTasks)
-	r.Post("/tasks", s.handleCreateTask) // <-- Add this line
-	r.Patch("/tasks/{id}/status", s.handleUpdateTaskStatus)
-	r.Get("/ws", s.handleWebSocket)
-
-	log.Println("Go server running on :8080")
-	http.ListenAndServe(":8080", r)
-}
-
-func (s *Server) handleGetTasks(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(r.Context(), "SELECT id, title, description, status, priority, assignee_id, version, updated_at FROM tasks ORDER BY updated_at DESC")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	r.Use(middleware.Logger, middleware.Recoverer)
+	if len(s.origins) > 0 {
+		r.Use(cors.Handler(cors.Options{
+			AllowedOrigins:   s.origins,
+			AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE"},
+			AllowedHeaders:   []string{"Content-Type"},
+			AllowCredentials: true,
+		}))
 	}
-	defer rows.Close()
+	r.Use(csrf.Handler)
 
-	tasks := []Task{}
-	for rows.Next() {
-		var t Task
-		if err := rows.Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Version, &t.UpdatedAt); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.db.Ping(r.Context()); err != nil {
+			serverError(w, err)
 			return
 		}
-		tasks = append(tasks, t)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(tasks)
-}
-
-func (s *Server) handleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "id")
-	var req struct {
-		Status string `json:"status"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	// Update and increment version for optimistic locking
-	var t Task
-	query := `UPDATE tasks 
-              SET status = $1, version = version + 1, updated_at = NOW() 
-              WHERE id = $2 
-              RETURNING id, title, description, status, priority, assignee_id, version, updated_at`
-
-	err := s.db.QueryRow(r.Context(), query, req.Status, taskID).
-		Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Version, &t.UpdatedAt)
-	if err != nil {
-		http.Error(w, "task update failed", http.StatusInternalServerError)
-		return
-	}
-
-	// Broadcast update to all connected committee members
-	s.hub.Broadcast(context.Background(), map[string]any{
-		"event": "TASK_UPDATED",
-		"data":  t,
+		w.WriteHeader(http.StatusNoContent)
 	})
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(t)
-}
+	r.Route("/api", func(r chi.Router) {
+		r.Post("/login", s.handleLogin)
 
-func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		OriginPatterns: []string{"localhost:3000"},
-	})
-	if err != nil {
-		log.Printf("WS accept error: %v", err)
-		return
-	}
-	defer conn.CloseNow()
+		r.Group(func(r chi.Router) {
+			r.Use(s.requireLogin)
+			r.Get("/me", s.handleMe)
+			r.Post("/me/password", s.handleChangePassword)
+			r.Post("/logout", s.handleLogout)
+			r.Get("/ws", s.handleWebSocket)
+			r.Get("/users", s.handleListUsers)
+			r.Get("/tasks", s.handleListTasks)
+			r.Post("/tasks", s.handleCreateTask)
+			r.Put("/tasks/{id}", s.handleUpdateTask)
+			r.With(requireRole("EXEC", "LEAD")).Delete("/tasks/{id}", s.handleDeleteTask)
 
-	s.hub.Register(conn)
-	defer s.hub.Unregister(conn)
-
-	// Keep connection alive until client disconnects
-	for {
-		_, _, err := conn.Read(r.Context())
-		if err != nil {
-			break
-		}
-	}
-}
-func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Title       string `json:"title"`
-		Description string `json:"description"`
-		Priority    string `json:"priority"`
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Title == "" {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	if req.Priority == "" {
-		req.Priority = "MEDIUM"
-	}
-
-	var t Task
-	query := `INSERT INTO tasks (title, description, status, priority)
-              VALUES ($1, $2, 'BACKLOG', $3)
-              RETURNING id, title, description, status, priority, assignee_id, version, updated_at`
-
-	err := s.db.QueryRow(r.Context(), query, req.Title, req.Description, req.Priority).
-		Scan(&t.ID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.AssigneeID, &t.Version, &t.UpdatedAt)
-	if err != nil {
-		http.Error(w, "failed to create task", http.StatusInternalServerError)
-		return
-	}
-
-	// Broadcast task creation to all live clients
-	s.hub.Broadcast(context.Background(), map[string]any{
-		"event": "TASK_CREATED",
-		"data":  t,
+			r.Group(func(r chi.Router) {
+				r.Use(requireRole("EXEC"))
+				r.Post("/users", s.handleCreateUser)
+				r.Delete("/users/{id}", s.handleDeleteUser)
+				r.Post("/users/{id}/password", s.handleResetPassword)
+			})
+		})
+		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusNotFound, "Not found.")
+		})
 	})
 
+	if staticDir != "" {
+		r.Handle("/*", http.FileServer(http.Dir(staticDir)))
+	}
+	return r, nil
+}
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Defaults suit local development. STATIC_DIR is only set when the server
+	// also serves the built frontend, and then no other origin is needed.
+	staticDir := os.Getenv("STATIC_DIR")
+	origins := []string{"http://localhost:3000"}
+	if staticDir != "" {
+		origins = nil
+	}
+	if v := os.Getenv("ALLOWED_ORIGINS"); v != "" {
+		origins = strings.Split(v, ",")
+	}
+
+	db, err := pgxpool.New(ctx, env("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/abacus?sslmode=disable"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := migrate(ctx, db); err != nil {
+		return err
+	}
+
+	s, err := NewServer(db, origins)
+	if err != nil {
+		return err
+	}
+	if err := s.createFirstUser(ctx); err != nil {
+		return err
+	}
+	handler, err := s.routes(staticDir)
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              ":" + env("PORT", "8080"),
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	log.Printf("Listening on %s", srv.Addr)
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	s.hub.Disconnect(func(*client) bool { return true })
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdown)
+}
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(dst)
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeError(w, http.StatusRequestEntityTooLarge, "That's too much text to save.")
+		return false
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "The request wasn't valid.")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(t)
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func serverError(w http.ResponseWriter, err error) {
+	log.Printf("request failed: %v", err)
+	writeError(w, http.StatusInternalServerError, "Something went wrong. Please try again.")
 }
