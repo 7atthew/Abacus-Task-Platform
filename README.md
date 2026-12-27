@@ -7,7 +7,8 @@ A live task board for the committee of ABACUS, a student society at the Universi
 ## Features
 
 - **Live board:** drag tasks between five columns, on a computer or a phone.
-- **Ownership and deadlines:** each task has an assignee, a due date and a priority. Overdue tasks are highlighted.
+- **Ownership and deadlines:** each task has an assignee, a due date and a priority. Late tasks are highlighted, and the next deadlines are listed beside the board.
+- **Workload at a glance:** each person has an abacus rod with a bead for every task. Beads slide across when tasks are done, and choosing someone shows only their tasks.
 - **Safe shared editing:** if two people edit the same task, the second is shown the latest version instead of overwriting it.
 - **Reconnection:** the board says when it has lost its connection, then reconnects and catches up.
 - **Committee accounts:** three roles control who can do what.

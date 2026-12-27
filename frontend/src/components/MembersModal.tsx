@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Role, ROLES, User } from "@/types";
 import { api, errorMessage } from "@/lib/api";
+import Avatar from "./Avatar";
 import { Field, FormError } from "./Field";
 import Modal from "./Modal";
 
@@ -66,21 +67,22 @@ export default function MembersModal({ users, currentUser, onClose }: MembersMod
 
   return (
     <Modal title="Members" onClose={onClose}>
-      <ul className="mb-4 max-h-60 divide-y divide-slate-800 overflow-y-auto">
+      <ul className="mb-4 max-h-60 overflow-y-auto">
         {users.map((user) => (
           <li key={user.id} className="flex items-center gap-1 py-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm">{user.full_name}</div>
-              <div className="truncate text-xs text-slate-400">
-                {ROLES.find((r) => r.id === user.role)?.label} · {user.email}
+            <Avatar user={user} size={32} />
+            <div className="ml-2 min-w-0 flex-1">
+              <div className="truncate text-sm font-medium">{user.full_name}</div>
+              <div className="truncate text-xs text-soft">
+                {ROLES.find((r) => r.id === user.role)?.label}, {user.email}
               </div>
             </div>
             {user.id !== currentUser.id && (
               <>
-                <button type="button" disabled={busy} onClick={() => setResetting(user)} className="button">
+                <button type="button" disabled={busy} aria-label={`Reset password for ${user.full_name}`} onClick={() => setResetting(user)} className="button button-small">
                   Reset password
                 </button>
-                <button type="button" disabled={busy} onClick={() => remove(user)} className="button button-danger">
+                <button type="button" disabled={busy} onClick={() => remove(user)} className="button button-small button-danger">
                   {removing === user.id ? "Sure?" : "Remove"}
                 </button>
               </>
@@ -90,7 +92,7 @@ export default function MembersModal({ users, currentUser, onClose }: MembersMod
       </ul>
 
       {resetting ? (
-        <form onSubmit={reset} className="flex flex-col gap-4 border-t border-slate-800 pt-4">
+        <form onSubmit={reset} className="flex flex-col gap-4 border-t border-lane pt-5">
           <Field label={`New password for ${resetting.full_name} (10 characters or more)`}>
             <input required minLength={10} maxLength={200} autoComplete="off" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="field" />
           </Field>
@@ -105,7 +107,7 @@ export default function MembersModal({ users, currentUser, onClose }: MembersMod
           </div>
         </form>
       ) : (
-        <form onSubmit={add} className="flex flex-col gap-4 border-t border-slate-800 pt-4">
+        <form onSubmit={add} className="flex flex-col gap-4 border-t border-lane pt-5">
           <div className="grid grid-cols-2 gap-4">
             <Field label="Name">
               <input required maxLength={100} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="field" />
@@ -132,7 +134,7 @@ export default function MembersModal({ users, currentUser, onClose }: MembersMod
           </button>
         </form>
       )}
-      <p role="status" className="mt-3 text-sm text-emerald-400 empty:hidden">
+      <p role="status" className="mt-3 text-sm text-[#2a7d4f] empty:hidden">
         {notice}
       </p>
     </Modal>

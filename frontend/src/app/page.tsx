@@ -24,7 +24,7 @@ export default function Page() {
   if (user) return <Board key={user.id} user={user} onSignedOut={signOut} />;
   if (user === null) return <LoginForm onLogin={setUser} />;
   return (
-    <main className="p-8 text-sm text-slate-400">
+    <main className="p-8 text-sm text-soft">
       {error || "Loading..."}
       {error && (
         <button onClick={() => window.location.reload()} className="button">
